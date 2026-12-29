@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8" />
+  <title>毕业生就业数据看板</title>
+  <link rel="stylesheet" href="https://unpkg.com/antd@5.11.2/dist/reset.css" />
+  <style>
+    body { background: #f0f2f5; padding: 16px; font-family: -apple-system, "Segoe UI", "PingFang TC", sans-serif; }
+    .wrap { max-width: 1440px; margin: 0 auto; }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .lbl { color: #555; font-size: 13px; white-space: nowrap; }
+  </style>
+
+  <!-- 1. React 核心（固定版本） -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+
+  <!-- 2. Day.js（必须在 antd 之前，否则 antd v5 会报 dayjs.extend 错误） -->
+  <script src="https://unpkg.com/dayjs@1.11.10/dayjs.min.js"></script>
+
+  <!-- 3. Ant Design v5 UMD（固定版本） -->
+  <script src="https://unpkg.com/antd@5.11.2/dist/antd.min.js"></script>
+
+  <!-- 4. Babel Standalone（关键：固定 7.x，避免 Babel 8 默认 automatic JSX runtime 产生 import 语句） -->
+  <script src="https://unpkg.com/@babel/standalone@7.29.7/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback } = React;
+const {
+  Card, Select, Button, Table, Tabs, Typography, Space,
+  Alert, InputNumber, Tag, Statistic, Spin, message, Row, Col,
+} = antd;
+const { Title } = Typography;
+
+// 若前端与后端不同源，改成 "http://127.0.0.1:8000"
+const API_BASE = "";
+
+async function post(path, body) {
+  const r = await fetch(API_BASE + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = j.detail || JSON.stringify(j); } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+async function get(path) {
+  const r = await fetch(API_BASE + path);
+  if (!r.ok) throw new Error(r.statusText);
+  return r.json();
+}
+
+/* ===== 筛选面板 ===== */
+function FilterPanel({ dims, filters, setFilters, onApply, loading }) {
+  const set = (k, v) => setFilters(f => ({ ...f, [k]: v }));
+  return (
+    <Card size="small" style={{ marginBottom: 16 }}>
+      <div className="filter-row">
+        <span className="lbl">学年</span>
+        <InputNumber min={2009} max={2024} value={filters.year_from}
+          onChange={v => set("year_from", v ?? 2009)} style={{ width: 90 }} />
+        <span className="lbl">至</span>
+        <InputNumber min={2009} max={2024} value={filters.year_to}
+          onChange={v => set("year_to", v ?? 2024)} style={{ width: 90 }} />
+
+        <span className="lbl">大学</span>
+        <Select mode="multiple" allowClear maxTagCount="responsive"
+          style={{ minWidth: 240 }} placeholder="全部"
+          value={filters.university_ids} onChange={v => set("university_ids", v)}
+          options={(dims?.universities || []).map(u => ({ value: u.university_id, label: u.name_tc }))} />
+
+        <span className="lbl">学历</span>
+        <Select mode="multiple" allowClear maxTagCount="responsive"
+          style={{ minWidth: 150 }} placeholder="全部"
+          value={filters.level_ids} onChange={v => set("level_ids", v)}
+          options={(dims?.levels || []).map(l => ({ value: l.level_id, label: l.name_tc }))} />
+
+        <span className="lbl">就业状态</span>
+        <Select mode="multiple" allowClear maxTagCount="responsive"
+          style={{ minWidth: 190 }} placeholder="全部"
+          value={filters.status_ids} onChange={v => set("status_ids", v)}
+          options={(dims?.statuses || []).map(s => ({ value: s.status_id, label: s.name_tc }))} />
+
+        <span className="lbl">职业</span>
+        <Select mode="multiple" allowClear maxTagCount="responsive"
+          style={{ minWidth: 240 }} placeholder="全部"
+          value={filters.occupation_ids} onChange={v => set("occupation_ids", v)}
+          options={(dims?.occupations || []).map(o => ({ value: o.occupation_id, label: o.name_tc }))} />
+
+        <Button type="primary" onClick={onApply} loading={loading}>查询</Button>
+      </div>
+    </Card>
+  );
+}
+
+function ErrBar({ err }) {
+  return err ? <Alert type="error" message={err} showIcon style={{ marginBottom: 8 }} /> : null;
+}
+
+/* ===== 1. 查询记录 ===== */
+function RecordsTable({ filters }) {
+  const [data, setData] = useState({ items: [], total_rows: 0 });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [sort, setSort] = useState({ by: "headcount", dir: "desc" });
+
+  useEffect(() => { setPage(1); }, [filters]);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const r = await post("/api/v1/records", {
+        ...filters, page, page_size: pageSize,
+        sort_by: sort.by, sort_dir: sort.dir,
+      });
+      setData(r);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters, page, pageSize, sort.by, sort.dir]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const columns = [
+    { title: "学年", dataIndex: "academic_year", key: "year" },
+    { title: "大学", dataIndex: "university", key: "university" },
+    { title: "学历", dataIndex: "level", key: "level" },
+    { title: "就业状态", dataIndex: "status", key: "status" },
+    { title: "职业", dataIndex: "occupation", key: "occupation" },
+    { title: "人数", dataIndex: "headcount", key: "headcount", align: "right",
+      sorter: true, render: v => v?.toLocaleString() },
+  ];
+
+  const onTableChange = (pagination, _, sorter) => {
+    if (pagination.current !== page) setPage(pagination.current);
+    if (pagination.pageSize !== pageSize) { setPageSize(pagination.pageSize); setPage(1); }
+    if (sorter && sorter.field) {
+      const by = sorter.field === "headcount" ? "headcount" : "year";
+      const dir = sorter.order === "ascend" ? "asc" : "desc";
+      if (by !== sort.by || dir !== sort.dir) { setSort({ by, dir }); setPage(1); }
+    }
+  };
+
+  return (
+    <Card size="small" title={`查询记录（共 ${data.total_rows.toLocaleString()} 条）`}>
+      <ErrBar err={err} />
+      <Table
+        rowKey={(r, i) => `${r.academic_year}-${r.university}-${r.occupation}-${i}`}
+        size="small" loading={loading}
+        columns={columns} dataSource={data.items}
+        onChange={onTableChange}
+        pagination={{
+          current: page, pageSize, total: data.total_rows,
+          showSizeChanger: true, showTotal: t => `共 ${t.toLocaleString()} 条`,
+        }}
+      />
+    </Card>
+  );
+}
+
+/* ===== 2. 总览 ===== */
+function Overview({ filters }) {
+  const [summary, setSummary] = useState(null);
+  const [status, setStatus] = useState({ items: [], total: 0 });
+  const [err, setErr] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const [s, st] = await Promise.all([
+        post("/api/v1/stats/summary", filters),
+        post("/api/v1/stats/by-status", filters),
+      ]);
+      setSummary(s); setStatus(st);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const cols = [
+    { title: "就业状态", dataIndex: "status", key: "status" },
+    { title: "人数", dataIndex: "headcount", align: "right",
+      render: v => v?.toLocaleString() },
+    { title: "占比", dataIndex: "share_pct", align: "right",
+      render: v => v == null ? "-" : <Tag color="blue">{v.toFixed(2)}%</Tag> },
+  ];
+
+  return (
+    <Spin spinning={loading}>
+      <ErrBar err={err} />
+      {summary && (
+        <Row gutter={16} style={{ marginBottom: 16 }}>
+          <Col span={6}><Card><Statistic title="总人数" value={summary.total_headcount} /></Card></Col>
+          <Col span={6}><Card><Statistic title="覆盖大学" value={summary.university_count} /></Card></Col>
+          <Col span={6}><Card><Statistic title="覆盖学年" value={summary.year_count} /></Card></Col>
+          <Col span={6}><Card><Statistic title="覆盖职业" value={summary.occupation_count} /></Card></Col>
+        </Row>
+      )}
+      <Card size="small" title="各就业状态人数与占比">
+        <Table rowKey="status" size="small" pagination={false}
+          columns={cols} dataSource={status.items} />
+      </Card>
+    </Spin>
+  );
+}
+
+/* ===== 3. 大学排行 ===== */
+function UniversityRank({ filters }) {
+  const [data, setData] = useState({ items: [] });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+  const [limit, setLimit] = useState(20);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const r = await post(`/api/v1/stats/by-university?limit=${limit}`, filters);
+      setData(r);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters, limit]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const maxHc = Math.max(1, ...data.items.map(r => r.headcount));
+  const columns = [
+    { title: "排名", width: 60, render: (_, __, i) => i + 1 },
+    { title: "大学", dataIndex: "university", key: "university" },
+    { title: "人数", dataIndex: "headcount", align: "right",
+      render: v => v?.toLocaleString() },
+    { title: "相对规模", key: "bar",
+      render: (_, r) => (
+        <div style={{ background: "#eee", height: 12, borderRadius: 6 }}>
+          <div style={{
+            width: `${Math.min(100, 100 * r.headcount / maxHc)}%`,
+            height: 12, borderRadius: 6, background: "#1677ff",
+          }} />
+        </div>
+      ) },
+  ];
+
+  return (
+    <Card size="small" title="各大学毕业生人数排行"
+      extra={
+        <Space>
+          <span className="lbl">Top</span>
+          <InputNumber min={1} max={100} value={limit}
+            onChange={v => setLimit(v || 20)} style={{ width: 80 }} />
+        </Space>
+      }>
+      <ErrBar err={err} />
+      <Table rowKey="university_id" size="small" loading={loading}
+        columns={columns} dataSource={data.items}
+        pagination={{ pageSize: 20, showSizeChanger: true }} />
+    </Card>
+  );
+}
+
+/* ===== 4. 职业排行 ===== */
+function OccupationRank({ filters }) {
+  const [data, setData] = useState({ items: [] });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+  const [limit, setLimit] = useState(20);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const r = await post(`/api/v1/stats/by-occupation?limit=${limit}`, filters);
+      setData(r);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters, limit]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const maxHc = Math.max(1, ...data.items.map(r => r.headcount));
+  const columns = [
+    { title: "排名", width: 60, render: (_, __, i) => i + 1 },
+    { title: "职业", dataIndex: "occupation", key: "occupation" },
+    { title: "人数", dataIndex: "headcount", align: "right",
+      render: v => v?.toLocaleString() },
+    { title: "相对规模", key: "bar",
+      render: (_, r) => (
+        <div style={{ background: "#eee", height: 12, borderRadius: 6 }}>
+          <div style={{
+            width: `${Math.min(100, 100 * r.headcount / maxHc)}%`,
+            height: 12, borderRadius: 6, background: "#52c41a",
+          }} />
+        </div>
+      ) },
+  ];
+
+  return (
+    <Card size="small" title="各职业人数排行（Top N）"
+      extra={
+        <Space>
+          <span className="lbl">Top</span>
+          <InputNumber min={1} max={100} value={limit}
+            onChange={v => setLimit(v || 20)} style={{ width: 80 }} />
+        </Space>
+      }>
+      <ErrBar err={err} />
+      <Table rowKey="occupation_id" size="small" loading={loading}
+        columns={columns} dataSource={data.items}
+        pagination={{ pageSize: 20, showSizeChanger: true }} />
+    </Card>
+  );
+}
+
+/* ===== 5. 逐年趋势 ===== */
+function Trend({ filters }) {
+  const [data, setData] = useState({ items: [] });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const r = await post("/api/v1/stats/trend", filters);
+      setData(r);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const maxHc = Math.max(1, ...data.items.map(r => r.headcount));
+  const columns = [
+    { title: "学年", dataIndex: "academic_year", key: "year" },
+    { title: "人数", dataIndex: "headcount", align: "right",
+      render: v => v?.toLocaleString() },
+    { title: "同比", dataIndex: "yoy_pct", align: "right",
+      render: v => v == null ? "-" :
+        <Tag color={v >= 0 ? "green" : "red"}>{v > 0 ? "+" : ""}{v}%</Tag> },
+    { title: "趋势", key: "bar",
+      render: (_, r) => (
+        <div style={{ background: "#eee", height: 12, borderRadius: 6 }}>
+          <div style={{
+            width: `${Math.min(100, 100 * r.headcount / maxHc)}%`,
+            height: 12, borderRadius: 6, background: "#722ed1",
+          }} />
+        </div>
+      ) },
+  ];
+
+  return (
+    <Card size="small" title="逐年总人数变化">
+      <ErrBar err={err} />
+      <Table rowKey="year_id" size="small" loading={loading}
+        columns={columns} dataSource={data.items} pagination={false} />
+    </Card>
+  );
+}
+
+/* ===== 6. 学年 × 就业状态 交叉表 ===== */
+function YearStatus({ filters }) {
+  const [data, setData] = useState({ items: [] });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr(null);
+    try {
+      const r = await post("/api/v1/stats/by-year-status", filters);
+      setData(r);
+    } catch (e) { setErr(e.message); }
+    setLoading(false);
+  }, [filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const { rows, statuses } = (() => {
+    const statusSet = new Set();
+    const map = new Map();
+    data.items.forEach(r => {
+      statusSet.add(r.status);
+      if (!map.has(r.academic_year)) map.set(r.academic_year, { academic_year: r.academic_year });
+      map.get(r.academic_year)[r.status] = r.headcount;
+    });
+    const statuses = [...statusSet];
+    const rows = [...map.values()].sort((a, b) => a.academic_year.localeCompare(b.academic_year));
+    return { rows, statuses };
+  })();
+
+  const columns = [
+    { title: "学年", dataIndex: "academic_year", key: "year", fixed: "left" },
+    ...statuses.map(s => ({
+      title: s, dataIndex: s, key: s, align: "right",
+      render: v => v == null ? "-" : v.toLocaleString(),
+    })),
+  ];
+
+  return (
+    <Card size="small" title="学年 × 就业状态 人数交叉表">
+      <ErrBar err={err} />
+      <Table rowKey="academic_year" size="small" loading={loading}
+        columns={columns} dataSource={rows}
+        pagination={false} scroll={{ x: "max-content" }} />
+    </Card>
+  );
+}
+
+/* ===== 根应用 ===== */
+function App() {
+  const [dims, setDims] = useState(null);
+  const [dimsErr, setDimsErr] = useState(null);
+  const defaultFilters = {
+    year_from: 2009, year_to: 2024,
+    university_ids: [], level_ids: [], status_ids: [], occupation_ids: [],
+  };
+  const [filters, setFilters] = useState(defaultFilters);
+  const [applied, setApplied] = useState(defaultFilters);
+  const [tab, setTab] = useState("overview");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    get("/api/v1/dimensions").then(setDims).catch(e => setDimsErr(e.message));
+  }, []);
+
+  const onApply = () => {
+    if (filters.year_from > filters.year_to) {
+      message.error("起始学年不能大于结束学年");
+      return;
+    }
+    setLoading(true);
+    setApplied({
+      year_from: filters.year_from,
+      year_to: filters.year_to,
+      university_ids: [...filters.university_ids],
+      level_ids: [...filters.level_ids],
+      status_ids: [...filters.status_ids],
+      occupation_ids: [...filters.occupation_ids],
+    });
+    setTimeout(() => setLoading(false), 200);
+  };
+
+  if (dimsErr) {
+    return <div className="wrap">
+      <Alert type="error" message="无法加载字典数据" description={dimsErr} showIcon />
+    </div>;
+  }
+  if (!dims) {
+    return <div className="wrap" style={{ padding: 80, textAlign: "center" }}>
+      <Spin size="large" />
+    </div>;
+  }
+
+  const tabs = [
+    { key: "overview",    label: "总览",      children: <Overview filters={applied} /> },
+    { key: "records",     label: "查询记录",  children: <RecordsTable filters={applied} /> },
+    { key: "university",  label: "大学排行",  children: <UniversityRank filters={applied} /> },
+    { key: "occupation",  label: "职业排行",  children: <OccupationRank filters={applied} /> },
+    { key: "trend",       label: "逐年趋势",  children: <Trend filters={applied} /> },
+    { key: "cross",       label: "学年×状态", children: <YearStatus filters={applied} /> },
+  ];
+
+  return (
+    <div className="wrap">
+      <Title level={3} style={{ marginTop: 8 }}>毕业生就业数据看板</Title>
+      <FilterPanel dims={dims} filters={filters}
+        setFilters={setFilters} onApply={onApply} loading={loading} />
+      <Tabs activeKey={tab} onChange={setTab} items={tabs} />
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

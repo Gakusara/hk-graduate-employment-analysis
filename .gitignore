@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# uv / virtual environments
+.venv/
+.venv-*/
+
+# Build artifacts
+dist/
+build/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Runtime / local configuration
+.env
+.env.*
+!.env.example
+*.log
+*.db-journal
+*.db-wal
+*.db-shm
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
