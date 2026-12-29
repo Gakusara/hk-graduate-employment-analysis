@@ -8,13 +8,13 @@ from pathlib import Path
 
 from . import __version__
 
-DB_PATH_ENV = "EXPERIMENT_DB_PATH"
+DB_PATH_ENV = "ANALYSIS_DB_PATH"
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="experiment",
-        description="Graduate employment dashboard (FastAPI + SQLite).",
+        prog="analysis",
+        description="Hong Kong graduate employment analysis dashboard (FastAPI + SQLite).",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address.")
     parser.add_argument("--port", type=int, default=8000, help="Bind port.")
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> None:
     import uvicorn
 
     uvicorn.run(
-        "experiment.api:app",
+        "analysis.api:app",
         host=args.host,
         port=args.port,
         reload=args.reload,

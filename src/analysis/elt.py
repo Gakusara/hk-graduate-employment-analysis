@@ -185,7 +185,7 @@ def build_db(
 
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="experiment-etl",
+        prog="analysis-etl",
         description="Rebuild the employment SQLite database from the source CSV.",
     )
     parser.add_argument(

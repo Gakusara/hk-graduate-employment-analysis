@@ -1,4 +1,4 @@
-"""FastAPI application for the graduate employment dashboard."""
+"""FastAPI application for the Hong Kong graduate employment dashboard."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PACKAGE_DIR / "resources" / "employment.db"
 STATIC_DIR = PACKAGE_DIR / "static"
-DB_PATH_ENV = "EXPERIMENT_DB_PATH"
+DB_PATH_ENV = "ANALYSIS_DB_PATH"
 
 
 def resolve_db_path(value: str | Path | None = None) -> Path:
@@ -86,7 +86,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     if not resolved_db.is_file():
         raise FileNotFoundError(
             f"Database not found: {resolved_db}. "
-            f"Run `experiment-etl` or pass --db / set {DB_PATH_ENV}."
+            f"Run `analysis-etl` or pass --db / set {DB_PATH_ENV}."
         )
 
     @contextmanager
