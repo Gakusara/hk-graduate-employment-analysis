@@ -68,12 +68,16 @@ def post_json(base_url: str, path: str, payload: dict | None = None) -> dict:
         return json.loads(response.read())
 
 
-def test_static_page_has_echarts_chart(base_url: str):
+def test_page_is_english_and_has_share_trend_chart(base_url: str):
     page = get_page(base_url, "/")
 
     assert "echarts@5.5.1" in page
     assert "function EChart" in page
-    assert "逐年总人数变化" in page
+    assert "Employment Status Share by Academic Year" in page
+    assert "Graduate Employment Dashboard" in page
+    assert "<Title" not in page
+    assert "/api/v1/stats/trend" not in page
+    assert not any("\u4e00" <= ch <= "\u9fff" for ch in page)
 
 
 def test_university_ranking_uses_filtered_total_for_share(base_url: str):
@@ -81,9 +85,9 @@ def test_university_ranking_uses_filtered_total_for_share(base_url: str):
 
     assert data["total"] == 335405
     assert [item["university"] for item in data["items"]] == [
-        "香港理工大學",
-        "香港大學",
-        "香港中文大學",
+        "The Hong Kong Polytechnic University",
+        "The University of Hong Kong",
+        "The Chinese University of Hong Kong",
     ]
     assert [item["share_pct"] for item in data["items"]] == [20.28, 18.3, 18.04]
     assert sum(item["share_pct"] for item in data["items"]) == pytest.approx(56.62)
@@ -124,14 +128,32 @@ def test_status_ranking_keeps_existing_totals(base_url: str):
     data = post_json(base_url, "/api/v1/stats/by-status")
 
     assert data["total"] == 335405
+    assert data["items"][0]["status"] == "FT employment"
     assert data["items"][0]["headcount"] == 247417
     assert data["items"][0]["share_pct"] == 73.77
+
+
+def test_records_use_english_dimension_labels(base_url: str):
+    data = post_json(base_url, "/api/v1/records")
+    item = data["items"][0]
+
+    assert data["total_rows"] == 6457
+    for field in ("university", "level", "status", "occupation"):
+        assert item[field]
+        assert not any("\u4e00" <= ch <= "\u9fff" for ch in item[field])
 
 
 def test_year_status_share_is_normalized_per_year(base_url: str):
     data = post_json(base_url, "/api/v1/stats/by-year-status")
     totals = defaultdict(int)
 
+    assert {row["status"] for row in data["items"]} == {
+        "FT employment",
+        "Further studies",
+        "Others",
+        "Underemployed",
+        "Unemployed",
+    }
     for row in data["items"]:
         assert row["share_pct"] is not None
         totals[row["academic_year"]] += row["share_pct"]

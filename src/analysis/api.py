@@ -150,8 +150,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             order_col = SORT_WHITELIST[req.sort_by]
             order_dir = "ASC" if req.sort_dir == "asc" else "DESC"
             sql = f"""
-                SELECT y.academic_year, u.name_tc AS university, l.name_tc AS level,
-                       s.name_tc AS status, o.name_tc AS occupation, f.headcount
+                SELECT y.academic_year, u.name_en AS university, l.name_en AS level,
+                       s.name_en AS status, o.name_en AS occupation, f.headcount
                 FROM fact_graduate_employment f
                 JOIN dim_academic_year y ON y.year_id = f.year_id
                 JOIN dim_university u ON u.university_id = f.university_id
@@ -192,7 +192,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             check_conflict(conn, req)
             where_sql, params = build_where(req)
             sql = f"""
-                SELECT u.university_id, u.name_tc AS university,
+                SELECT u.university_id, u.name_en AS university,
                        SUM(f.headcount) AS headcount
                 FROM fact_graduate_employment f
                 JOIN dim_university u ON u.university_id = f.university_id
@@ -216,7 +216,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         with get_conn() as conn:
             where_sql, params = build_where(req, use_occ=False)
             sql = f"""
-                SELECT o.occupation_id, o.name_tc AS occupation,
+                SELECT o.occupation_id, o.name_en AS occupation,
                        SUM(f.headcount) AS headcount
                 FROM fact_graduate_employment f
                 JOIN dim_occupation o ON o.occupation_id = f.occupation_id
@@ -240,7 +240,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         with get_conn() as conn:
             where_sql, params = build_where(req, use_status=False)
             sql = f"""
-                SELECT s.status_id, s.name_tc AS status,
+                SELECT s.status_id, s.name_en AS status,
                        SUM(f.headcount) AS headcount
                 FROM fact_graduate_employment f
                 JOIN dim_employment_status s ON s.status_id = f.status_id
@@ -296,7 +296,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         with get_conn() as conn:
             where_sql, params = build_where(req, use_status=False)
             sql = f"""
-                SELECT y.academic_year, s.name_tc AS status,
+                SELECT y.academic_year, s.name_en AS status,
                        SUM(f.headcount) AS headcount
                 FROM fact_graduate_employment f
                 JOIN dim_academic_year y ON y.year_id = f.year_id
