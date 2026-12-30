@@ -21,14 +21,17 @@
   <!-- 3. Ant Design v5 UMD（固定版本） -->
   <script src="https://unpkg.com/antd@5.11.2/dist/antd.min.js"></script>
 
-  <!-- 4. Babel Standalone（关键：固定 7.x，避免 Babel 8 默认 automatic JSX runtime 产生 import 语句） -->
+  <!-- 4. ECharts（趋势图） -->
+  <script src="https://unpkg.com/echarts@5.5.1/dist/echarts.min.js"></script>
+
+  <!-- 5. Babel Standalone（关键：固定 7.x，避免 Babel 8 默认 automatic JSX runtime 产生 import 语句） -->
   <script src="https://unpkg.com/@babel/standalone@7.29.7/babel.min.js"></script>
 </head>
 <body>
 <div id="root"></div>
 
 <script type="text/babel" data-presets="react">
-const { useState, useEffect, useCallback } = React;
+const { useState, useEffect, useCallback, useRef } = React;
 const {
   Card, Select, Button, Table, Tabs, Typography, Space,
   Alert, InputNumber, Tag, Statistic, Spin, message, Row, Col,
@@ -55,6 +58,37 @@ async function get(path) {
   const r = await fetch(API_BASE + path);
   if (!r.ok) throw new Error(r.statusText);
   return r.json();
+}
+
+/* ===== ECharts 容器 ===== */
+function EChart({ option, height = 320 }) {
+  const boxRef = useRef(null);
+  const chartRef = useRef(null);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+
+    const chart = echarts.init(el);
+    chartRef.current = chart;
+
+    const observer = new ResizeObserver(() => chart.resize());
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      chart.dispose();
+      chartRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (chartRef.current) {
+      chartRef.current.setOption(option, { notMerge: true });
+    }
+  }, [option]);
+
+  return <div ref={boxRef} style={{ width: "100%", height }} />;
 }
 
 /* ===== 筛选面板 ===== */
@@ -216,7 +250,7 @@ function Overview({ filters }) {
 
 /* ===== 3. 大学排行 ===== */
 function UniversityRank({ filters }) {
-  const [data, setData] = useState({ items: [] });
+  const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [limit, setLimit] = useState(20);
@@ -238,6 +272,8 @@ function UniversityRank({ filters }) {
     { title: "大学", dataIndex: "university", key: "university" },
     { title: "人数", dataIndex: "headcount", align: "right",
       render: v => v?.toLocaleString() },
+    { title: "占比（全部结果）", dataIndex: "share_pct", align: "right", width: 140,
+      render: v => v == null ? "-" : <Tag color="blue">{v.toFixed(2)}%</Tag> },
     { title: "相对规模", key: "bar",
       render: (_, r) => (
         <div style={{ background: "#eee", height: 12, borderRadius: 6 }}>
@@ -250,7 +286,7 @@ function UniversityRank({ filters }) {
   ];
 
   return (
-    <Card size="small" title="各大学毕业生人数排行"
+    <Card size="small" title={`各大学毕业生人数排行（总计 ${data.total?.toLocaleString() ?? "-"} 人）`}
       extra={
         <Space>
           <span className="lbl">Top</span>
@@ -268,7 +304,7 @@ function UniversityRank({ filters }) {
 
 /* ===== 4. 职业排行 ===== */
 function OccupationRank({ filters }) {
-  const [data, setData] = useState({ items: [] });
+  const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [limit, setLimit] = useState(20);
@@ -290,6 +326,8 @@ function OccupationRank({ filters }) {
     { title: "职业", dataIndex: "occupation", key: "occupation" },
     { title: "人数", dataIndex: "headcount", align: "right",
       render: v => v?.toLocaleString() },
+    { title: "占比（全部结果）", dataIndex: "share_pct", align: "right", width: 140,
+      render: v => v == null ? "-" : <Tag color="blue">{v.toFixed(2)}%</Tag> },
     { title: "相对规模", key: "bar",
       render: (_, r) => (
         <div style={{ background: "#eee", height: 12, borderRadius: 6 }}>
@@ -302,7 +340,7 @@ function OccupationRank({ filters }) {
   ];
 
   return (
-    <Card size="small" title="各职业人数排行（Top N）"
+    <Card size="small" title={`各职业人数排行（Top N，总计 ${data.total?.toLocaleString() ?? "-"} 人）`}
       extra={
         <Space>
           <span className="lbl">Top</span>
@@ -354,9 +392,56 @@ function Trend({ filters }) {
       ) },
   ];
 
+  const chartOption = {
+    tooltip: { trigger: "axis" },
+    legend: { top: 0 },
+    grid: { left: 24, right: 32, top: 44, bottom: 24, containLabel: true },
+    xAxis: {
+      type: "category",
+      boundaryGap: false,
+      data: data.items.map(r => r.academic_year),
+    },
+    yAxis: [
+      { type: "value", name: "人数", min: 0 },
+      {
+        type: "value",
+        name: "同比 (%)",
+        axisLabel: { formatter: "{value}%" },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: "人数",
+        type: "line",
+        smooth: true,
+        symbolSize: 6,
+        data: data.items.map(r => r.headcount),
+        lineStyle: { width: 3, color: "#722ed1" },
+        itemStyle: { color: "#722ed1" },
+        areaStyle: { color: "rgba(114, 46, 209, 0.08)" },
+      },
+      {
+        name: "同比 (%)",
+        type: "line",
+        yAxisIndex: 1,
+        smooth: true,
+        data: data.items.map(r => r.yoy_pct),
+        connectNulls: false,
+        lineStyle: { type: "dashed", color: "#fa8c16" },
+        itemStyle: { color: "#fa8c16" },
+      },
+    ],
+  };
+
   return (
     <Card size="small" title="逐年总人数变化">
       <ErrBar err={err} />
+      {data.items.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <EChart option={chartOption} height={340} />
+        </div>
+      )}
       <Table rowKey="year_id" size="small" loading={loading}
         columns={columns} dataSource={data.items} pagination={false} />
     </Card>

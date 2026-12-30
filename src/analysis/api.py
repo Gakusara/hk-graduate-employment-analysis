@@ -1,5 +1,3 @@
-"""FastAPI application for the Hong Kong graduate employment dashboard."""
-
 from __future__ import annotations
 
 import os
@@ -78,6 +76,13 @@ def check_conflict(conn: sqlite3.Connection, req: FilterReq) -> None:
 
 
 SORT_WHITELIST = {"year": "f.year_id", "headcount": "f.headcount"}
+
+
+def add_share_pct(rows: list[dict], total: int) -> None:
+    for row in rows:
+        row["share_pct"] = (
+            round(100.0 * row["headcount"] / total, 2) if total else None
+        )
 
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
@@ -196,9 +201,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 ORDER BY headcount DESC
                 LIMIT ?
             """
-            return {
-                "items": [dict(r) for r in conn.execute(sql, [*params, limit])]
-            }
+            items = [dict(r) for r in conn.execute(sql, [*params, limit])]
+            total = conn.execute(
+                f"""SELECT COALESCE(SUM(f.headcount), 0)
+                    FROM fact_graduate_employment f
+                    WHERE {where_sql}""",
+                params,
+            ).fetchone()[0]
+            add_share_pct(items, total)
+            return {"items": items, "total": total}
 
     @app.post("/api/v1/stats/by-occupation")
     def stats_by_occupation(req: FilterReq, limit: int = 20):
@@ -214,9 +225,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 ORDER BY headcount DESC
                 LIMIT ?
             """
-            return {
-                "items": [dict(r) for r in conn.execute(sql, [*params, limit])]
-            }
+            items = [dict(r) for r in conn.execute(sql, [*params, limit])]
+            total = conn.execute(
+                f"""SELECT COALESCE(SUM(f.headcount), 0)
+                    FROM fact_graduate_employment f
+                    WHERE {where_sql}""",
+                params,
+            ).fetchone()[0]
+            add_share_pct(items, total)
+            return {"items": items, "total": total}
 
     @app.post("/api/v1/stats/by-status")
     def stats_by_status(req: FilterReq):
@@ -233,10 +250,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             """
             rows = [dict(r) for r in conn.execute(sql, params)]
             total = sum(r["headcount"] for r in rows)
-            for r in rows:
-                r["share_pct"] = (
-                    round(100.0 * r["headcount"] / total, 2) if total else None
-                )
+            add_share_pct(rows, total)
             return {"items": rows, "total": total}
 
     @app.post("/api/v1/stats/trend")
@@ -245,15 +259,29 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             check_conflict(conn, req)
             where_sql, params = build_where(req)
             sql = f"""
-                SELECT y.year_id, y.academic_year,
-                       SUM(f.headcount) AS headcount
-                FROM fact_graduate_employment f
-                JOIN dim_academic_year y ON y.year_id = f.year_id
-                WHERE {where_sql}
-                GROUP BY y.year_id
-                ORDER BY y.year_id
+                WITH filtered AS (
+                    SELECT f.year_id, SUM(f.headcount) AS headcount
+                    FROM fact_graduate_employment f
+                    WHERE {where_sql}
+                    GROUP BY f.year_id
+                ),
+                year_spine AS (
+                    SELECT year_id, academic_year
+                    FROM dim_academic_year
+                    WHERE year_id BETWEEN ? AND ?
+                )
+                SELECT ys.year_id, ys.academic_year,
+                       COALESCE(flt.headcount, 0) AS headcount
+                FROM year_spine ys
+                LEFT JOIN filtered flt ON flt.year_id = ys.year_id
+                ORDER BY ys.year_id
             """
-            rows = [dict(r) for r in conn.execute(sql, params)]
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    sql, [*params, req.year_from, req.year_to]
+                )
+            ]
             for i, r in enumerate(rows):
                 prev = rows[i - 1]["headcount"] if i > 0 else 0
                 r["yoy_pct"] = (
@@ -277,9 +305,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 GROUP BY y.year_id, s.status_id
                 ORDER BY y.year_id, s.status_id
             """
-            return {
-                "items": [dict(r) for r in conn.execute(sql, params)]
-            }
+            rows = [dict(r) for r in conn.execute(sql, params)]
+            year_totals: dict[str, int] = {}
+            for row in rows:
+                year = row["academic_year"]
+                year_totals[year] = year_totals.get(year, 0) + row["headcount"]
+            for row in rows:
+                total = year_totals[row["academic_year"]]
+                row["share_pct"] = (
+                    round(100.0 * row["headcount"] / total, 2) if total else None
+                )
+            return {"items": rows}
 
     app.mount(
         "/",

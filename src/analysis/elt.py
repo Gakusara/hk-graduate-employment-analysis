@@ -1,5 +1,3 @@
-"""Build the SQLite database from the bundled raw CSV."""
-
 from __future__ import annotations
 
 import argparse

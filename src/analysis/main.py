@@ -14,7 +14,7 @@ DB_PATH_ENV = "ANALYSIS_DB_PATH"
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="analysis",
-        description="Hong Kong graduate employment analysis dashboard (FastAPI + SQLite).",
+        description="Hong Kong graduate employment analysis dashboard.",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address.")
     parser.add_argument("--port", type=int, default=8000, help="Bind port.")
