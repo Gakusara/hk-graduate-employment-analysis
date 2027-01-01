@@ -1,13 +1,16 @@
+import asyncio
 import json
 import socket
 import threading
 import time
 import urllib.request
 from collections import defaultdict
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
 
+from analysis import ai as ai_module
 from analysis.api import create_app
 
 BASE_FILTERS = {
@@ -77,6 +80,9 @@ def test_page_is_english_and_has_share_trend_chart(base_url: str):
     assert "Graduate Employment Dashboard" in page
     assert "<Title" not in page
     assert "/api/v1/stats/trend" not in page
+    assert "function AIQuery" in page
+    assert "/api/v1/ai/chat" in page
+    assert "Query data (compact)" in page
     assert not any("\u4e00" <= ch <= "\u9fff" for ch in page)
 
 
@@ -190,3 +196,105 @@ def test_default_trend_has_sixteen_years(base_url: str):
     assert items[0]["academic_year"] == "2009/10"
     assert items[-1]["academic_year"] == "2024/25"
     assert all("headcount" in item and "yoy_pct" in item for item in items)
+
+
+def test_ai_tool_calls_existing_query_interface(base_url: str):
+    tools = {tool.name: tool for tool in ai_module._build_tools(base_url)}
+    raw = asyncio.run(
+        tools["get_employment_status"].ainvoke(
+            {
+                "filters": {
+                    "year_from": 2024,
+                    "year_to": 2024,
+                    "university_ids": [8],
+                }
+            }
+        )
+    )
+    data = json.loads(raw)
+
+    assert data["total"] == 4118
+    assert data["items"][0]["status"] == "FT employment"
+    assert data["items"][0]["share_pct"] == 69.11
+
+
+def test_ai_chat_returns_answer_and_compact_current_turn_evidence(
+    base_url: str, monkeypatch
+):
+    seen = {}
+    prior_call = {"id": "old-call", "name": "get_summary", "args": {}}
+    current_call = {
+        "id": "call-1",
+        "name": "get_employment_status",
+        "args": {
+            "filters": {
+                "year_from": 2024,
+                "year_to": 2024,
+                "university_ids": [8],
+            }
+        },
+    }
+    status_items = [
+        {"status": "FT employment", "headcount": 2846, "share_pct": 69.11},
+        {"status": "Further studies", "headcount": 967, "share_pct": 23.48},
+        {"status": "Others", "headcount": 126, "share_pct": 3.06},
+        {"status": "Underemployed", "headcount": 143, "share_pct": 3.47},
+        {"status": "Unemployed", "headcount": 36, "share_pct": 0.87},
+    ]
+    messages = [
+        SimpleNamespace(type="human", content="previous question"),
+        SimpleNamespace(type="ai", content="", tool_calls=[prior_call]),
+        SimpleNamespace(
+            type="tool",
+            tool_call_id="old-call",
+            content=json.dumps({"total": 335405}),
+        ),
+        SimpleNamespace(type="human", content="What was HKU's FT employment share?"),
+        SimpleNamespace(type="ai", content="", tool_calls=[current_call]),
+        SimpleNamespace(
+            type="tool",
+            tool_call_id="call-1",
+            content=json.dumps({"total": 4118, "items": status_items}),
+        ),
+        SimpleNamespace(
+            type="ai",
+            content="FT employment was 69.11% of HKU graduates in 2024/25.",
+            tool_calls=[],
+        ),
+    ]
+
+    class FakeAgent:
+        async def ainvoke(self, inputs, config):
+            seen["message"] = inputs["messages"][0]["content"]
+            seen["thread_id"] = config["configurable"]["thread_id"]
+            seen["recursion_limit"] = config["recursion_limit"]
+            return {"messages": messages}
+
+    monkeypatch.setattr(ai_module, "_agent_for", lambda base_url: FakeAgent())
+
+    data = post_json(
+        base_url,
+        "/api/v1/ai/chat",
+        {
+            "message": "What was HKU's FT employment share?",
+            "session_id": "test-session",
+        },
+    )
+
+    assert seen == {
+        "message": "What was HKU's FT employment share?",
+        "thread_id": "test-session",
+        "recursion_limit": 16,
+    }
+    assert data["answer"] == "FT employment was 69.11% of HKU graduates in 2024/25."
+    assert data["session_id"] == "test-session"
+
+    assert len(data["evidence"]) == 1
+    evidence = data["evidence"][0]
+    assert evidence["tool"] == "get_employment_status"
+    assert evidence["endpoint"] == "POST /api/v1/stats/by-status"
+    assert evidence["arguments"]["filters"]["university_ids"] == [8]
+    assert evidence["result"]["total"] == 4118
+    assert evidence["result"]["items"]["total_items"] == 5
+    assert len(evidence["result"]["items"]["preview"]) == 3
+    assert evidence["result"]["items"]["preview"][0]["status"] == "FT employment"

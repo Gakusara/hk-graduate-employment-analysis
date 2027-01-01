@@ -11,6 +11,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
+from .ai import router as ai_router
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PACKAGE_DIR / "resources" / "employment.db"
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -316,6 +318,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                     round(100.0 * row["headcount"] / total, 2) if total else None
                 )
             return {"items": rows}
+
+    app.include_router(ai_router)
 
     app.mount(
         "/",
