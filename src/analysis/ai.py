@@ -7,12 +7,15 @@ from functools import lru_cache
 from typing import Annotated, Any
 
 import httpx
+from dotenv import find_dotenv, load_dotenv
 from fastapi import APIRouter, HTTPException, Request
 from langchain.agents import create_agent
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, model_validator
+
+load_dotenv(find_dotenv(usecwd=True) or None)
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +88,7 @@ MEMORY = InMemorySaver()
 def _get_model() -> ChatOpenAI:
     api_key = os.getenv(LLM_API_KEY_ENV)
     if not api_key:
-        raise RuntimeError(f"{LLM_API_KEY_ENV} is not set")
+        raise RuntimeError(f"{LLM_API_KEY_ENV} is not set; add it to .env and restart the server")
     return ChatOpenAI(
         model=os.getenv(LLM_MODEL_ENV, "deepseek-v4-pro"),
         base_url=os.getenv(LLM_BASE_URL_ENV, "https://api.deepseek.com/v1"),
