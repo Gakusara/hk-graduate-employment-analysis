@@ -180,7 +180,10 @@ def _build_tools(base_url: str):
         params: dict | None = None,
     ) -> str:
         try:
-            async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
+            # Tools call this dashboard itself; do not route loopback through system proxies.
+            async with httpx.AsyncClient(
+                base_url=base_url, timeout=30.0, trust_env=False
+            ) as client:
                 response = await client.request(
                     method, path, json=payload, params=params
                 )
